@@ -368,6 +368,11 @@
     label.vfOpt input{margin-top:2px;accent-color:var(--text);flex-shrink:0;}
     label.vfOpt.checked{border-color:var(--text);background:var(--accent-tint);}
     .vfOtherInput{margin-top:8px;}
+    .vfDetail{margin:8px 0 2px;}
+    .vfPair{display:flex;gap:8px;align-items:center;}
+    .vfPair span{white-space:nowrap;font-size:.9rem;}
+    .vfPair input[type=text]{flex:1;min-width:0;}
+    .vfDetail .vfOptions{gap:8px;}
     .vfErrorMsg{font-size:.8125rem;color:var(--danger);background:var(--danger-tint);border:1px solid rgba(198,40,40,.25);border-radius:8px;padding:8px 12px;margin-top:8px;display:none;}
     .vfFieldWrap.invalid select,.vfFieldWrap.invalid input[type=text],.vfFieldWrap.invalid textarea{border-color:var(--danger);}
     .vfFieldWrap.invalid .vfErrorMsg{display:block;}
@@ -1573,6 +1578,18 @@ let geocodeBusy = false;
 let tilePrefetch = null;   // {key, promise} — satellite tile fetched while the rep lines up the selfie
 let captureRunId = 0;
 const GEO_MAX_ACCURACY_M = 500;
+/* Shutter gate (every camera: home button, Start Day, Visit form, End Day): the capture button stays off until the
+   GPS fix is within 100 m, or 4 seconds after the camera is ready, whichever comes first. */
+const SHUTTER_ACCURACY_M = 100;
+const SHUTTER_MAX_WAIT_MS = 4000;
+let shutterStreamReady = false, shutterGeoOk = false, shutterTimedOut = false, shutterTimer = null;
+function shutterOpen(){ return shutterStreamReady && (shutterGeoOk || shutterTimedOut); }
+function updateShutter(){ const b = document.getElementById('captureBtn'); if(b) b.disabled = !!captureInProgress || !shutterOpen(); }
+function resetShutter(){
+  clearTimeout(shutterTimer); shutterTimer = null;
+  shutterStreamReady = false; shutterGeoOk = false; shutterTimedOut = false;
+  updateShutter();
+}
 let stampMapInstance = null;
 let stampClockTimer = null;
 let currentFacingMode = 'user';
@@ -1753,6 +1770,7 @@ function startGeoWatch(){
       const c = pos.coords;
       const fix = {lat:c.latitude, lng:c.longitude, accuracy:c.accuracy, at:Date.now()};
       if(!currentFix || fix.accuracy <= currentFix.accuracy * 1.2 || fix.at - currentFix.at > 30000) currentFix = fix;
+      if(fix.accuracy <= SHUTTER_ACCURACY_M){ shutterGeoOk = true; updateShutter(); }
       onGeoStatus();
       maybeResolvePlace(mySession, startedAt);
       maybePrefetchTile();
@@ -1772,6 +1790,7 @@ function startGeoWatch(){
 }
 function stopGeoWatch(){
   geoSession++;
+  clearTimeout(shutterTimer);
   if(geoWatchId != null){
     try{ navigator.geolocation.clearWatch(geoWatchId); }catch(e){}
     geoWatchId = null;
@@ -1792,9 +1811,15 @@ async function openCamera(type){
   stampAddress.textContent = 'Waiting for GPS fix…';
   stampCoords.textContent = 'Lat --.------°  Long --.------°';
   startStampClock();
+  resetShutter();
   startGeoWatch();   // location starts at once, in parallel with the camera
+  const shutterSession = geoSession;
   try{
     await startCameraStream('user');
+    if(shutterSession !== geoSession) return;     // camera was closed while it was starting
+    shutterStreamReady = true;
+    shutterTimer = setTimeout(()=>{ shutterTimedOut = true; updateShutter(); }, SHUTTER_MAX_WAIT_MS);
+    updateShutter();
   }catch(e){
     console.error('Camera error:', e.name, e.message);
     toast('Camera error: ' + e.name);
@@ -1915,7 +1940,7 @@ function withTimeout(promise, ms, message){
 }
 
 async function captureSelfie(){
-  if(captureInProgress) return;
+  if(captureInProgress || !shutterOpen()) return;
   captureInProgress = true;
   const myRun = ++captureRunId;
   const captureBtn = document.getElementById('captureBtn');
@@ -1929,7 +1954,7 @@ async function captureSelfie(){
     toast(e && e.message ? e.message : 'Could not save photo. Please try again.');
   }finally{
     captureInProgress = false;
-    captureBtn.disabled = false;
+    updateShutter();
   }
 }
 
@@ -3232,6 +3257,7 @@ const VisitForm = (function(){
   };
 
   const SEGMENTS = ["MCO","CVO","PCO","LCV","AGRI"];
+  const NP_BRANDS = ["Castrol","Mobil","Gulf","Motul","Valvoline","Total","Other"];
 
   // (DISTRIBUTORS and USER_DB_MAP now live at the top of the file, next to CONFIG, because the
   //  Workshop Lookup screen reads them too.)
@@ -3311,6 +3337,33 @@ const VisitForm = (function(){
 
     31:{ type:"number", label:"Collected Order Volume ( In Liters )", required:true, rx:RX.ltr, maxLen:4, err:"Enter no of Litres only." },
     32:{ type:"number", label:"Volume Plan for the Month If Outlet Plans to order More at the Month End ( Mention In Ltr Only )",required:false, rx:RX.ltr, maxLen:4, err:"Enter no of Litres only." },
+    // Existing Mechanic Visit: auto-filled from MasterData (Status + last 3 months' scans), read-only
+    35:{ type:"text", label:"Status", required:false, readonly:true },
+    36:{ type:"text", label:"3 Months Scan Report", required:false, readonly:true },
+    // Non-performance follow-up (only when the Share ID's Status is Declining or Lost)
+    37:{ type:"optx", label:"Reason for Non Performance", required:true, options:[
+          {label:"Brand Shift", value:"Brand Shift", detail:{kind:"brands"}},
+          {label:"Insufficient Work", value:"Insufficient Work"},
+          {label:"Material Unavailability", value:"Material Unavailability"},
+          {label:"Product Shift", value:"Product Shift", detail:{kind:"pair", max:10, fmt:(a,b)=>`Product Shift: ${a} to ${b}`}},
+          {label:"Share App Issue", value:"Share App Issue"},
+          {label:"Trade Margin", value:"Trade Margin"},
+          {label:"Other", value:"Other", detail:{kind:"text", max:30}}
+        ]},
+    38:{ type:"optx", label:"Support Required", required:true, options:[
+          {label:"To Restart", value:"To Restart"},
+          {label:"To Increase Volume", value:"To Increase Volume"},
+          {label:"To Upgrade From ___ to ___", value:"To Upgrade", detail:{kind:"pair", max:10, fmt:(a,b)=>`To Upgrade From ${a} to ${b}`}},
+          {label:"No Support Required", value:"No Support Required"}
+        ]},
+    39:{ type:"optx", label:"Support Type", required:true, options:[
+          {label:"Coupon Value", value:"Coupon Value"},
+          {label:"Branding", value:"Branding"},
+          {label:"Promotional Item", value:"Promotional Item"},
+          {label:"MLP", value:"MLP"},
+          {label:"Other", value:"Other", detail:{kind:"text", max:30}}
+        ]},
+    40:{ type:"text", label:"Volume Commitment", required:true, rx:/^[\s\S]{1,30}$/, maxLen:30, err:"Enter up to 30 characters." },
     33:{ type:"textarea", label:"Mention Your Contribution | Visit Remarks | Issues | Support Required in Details.", required:true, rx:RX.para, err:"Enter at least 2 characters." }
   };
 
@@ -3340,9 +3393,10 @@ const VisitForm = (function(){
 
     p4:{ title:"New Enrollment Details", ids:[15,16,17], branch:()=>"pFinal" },
 
-    p5:{ title:"Mechanic Details", ids:[18,34,19,22,23,20,21,24],
+    p5:{ title:"Mechanic Details", ids:[18,34,19,22,23,20,21,35,36,24],
          conditional:{ trigger:24, showValue:["SHA Campaign","Inactive to Active","Activate With 5 Coupons"], extraIds:[25] },
-         branch:()=>"pFinal" },
+         // Share ID status Declining / Lost (MasterData) -> non-performance questions before the final remarks
+         branch:(a)=>{ const info = getShareInsights(a[18]); return (info && /^(declining|lost)$/i.test(info.status)) ? "pA" : "pFinal"; }},
 
     p6:{ title:"Outlet Details", ids:[26,27,28,29,30],
          branch:(a)=>{
@@ -3356,6 +3410,12 @@ const VisitForm = (function(){
     p7:{ title:"Ordered Volume in Ltrs", ids:[31], branch:()=>"pFinal" },
 
     p8:{ title:"Next Course Of Action", ids:[32], branch:()=>"pFinal" },
+
+    // A -> B always; B -> C unless "No Support Required" (then straight to the final question); C -> D -> final
+    pA:{ title:"Reason for Non Performance", ids:[37], branch:()=>"pB" },
+    pB:{ title:"Support Required", ids:[38], branch:(a)=>(String(a[38]||"").indexOf("No Support Required")===0 ? "pFinal" : "pC") },
+    pC:{ title:"Support Type", ids:[39], branch:()=>"pD" },
+    pD:{ title:"Volume Commitment", ids:[40], branch:()=>"pFinal" },
 
     pFinal:{ title:"Final Remarks", ids:[33], branch:()=>"SUBMIT" }
   };
@@ -3375,8 +3435,128 @@ const VisitForm = (function(){
     return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
 
+  /* ---- Share ID insight (Status + last 3 months' scans) from MasterData ----
+   * Status is the "Status" column; the three month columns are the three columns right after it (Sep, Oct, Nov ...),
+   * so next month's file only needs new month headings. Returns null when the Share ID is not in MasterData. */
+  function getShareInsights(shareVal){
+    if(!masterDataRows || !masterDataHeaders) return null;
+    const v = String(shareVal == null ? '' : shareVal).trim().toLowerCase();
+    if(!v) return null;
+    const keyCol = detectLookupColumns(masterDataHeaders).shareCode;
+    const statusCol = resolveMasterDataHeader('Status');
+    if(!keyCol || !statusCol) return null;
+    const row = masterDataRows.find(r => String(r[keyCol] || '').trim().toLowerCase() === v);
+    if(!row) return null;
+    const months = masterDataHeaders.slice(masterDataHeaders.indexOf(statusCol) + 1, masterDataHeaders.indexOf(statusCol) + 4);
+    const scans = months.map(m => { const n = String(row[m] == null ? '' : row[m]).trim(); return `${String(m).trim()}=${n === '' ? 0 : n}`; }).join(', ');
+    return { status: String(row[statusCol] || '').trim(), scans: months.length ? scans : '' };
+  }
+  function applyShareInsights(){
+    const sh = document.getElementById('vfInput_18');
+    const info = sh ? getShareInsights(sh.value) : null;
+    [[35, info ? info.status : ''], [36, info ? info.scans : '']].forEach(([qid, val])=>{
+      const el = document.getElementById(`vfInput_${qid}`), blk = document.getElementById(`vfQBlock_${qid}`);
+      if(!el) return;
+      el.value = val || '';
+      answers[qid] = el.value;
+      if(blk) blk.style.display = el.value ? '' : 'none';
+    });
+    return info;
+  }
+  async function onShareBlur(){
+    try{ await loadMasterData(); }catch(e){ return; }
+    applyShareInsights();
+  }
+
+  // Answers of the "option + detail boxes" questions (37-39): the text sent to the sheet is answers[qid];
+  // xstate keeps the pieces so the boxes refill when the page is shown again.
+  const xstate = {};
+
+  function detailHtml(qid, idx, o, st, checked){
+    const d = o.detail;
+    if(!d) return '';
+    const parts = (checked && st.parts) || {};
+    let body = '';
+    if(d.kind === 'text'){
+      body = `<input type="text" data-xt="1" maxlength="${d.max}" placeholder="Please specify (max ${d.max} characters)" value="${vfEsc(parts.text || '')}">`;
+    } else if(d.kind === 'pair'){
+      body = `<div class="vfPair"><input type="text" data-xp="0" maxlength="${d.max}" placeholder="From" value="${vfEsc(parts.a || '')}"><span>to</span><input type="text" data-xp="1" maxlength="${d.max}" placeholder="To" value="${vfEsc(parts.b || '')}"></div>`;
+    } else if(d.kind === 'brands'){
+      const sel = parts.brands || [];
+      body = `<div class="vfOptions">` + NP_BRANDS.map(b=>{
+        const on = sel.includes(b);
+        return `<label class="vfOpt ${on?'checked':''}"><input type="checkbox" data-xb="${vfEsc(b)}" ${on?'checked':''}><span>${b}</span></label>`;
+      }).join('') + `</div>` +
+      `<div class="vfOtherInput" data-xbother="1" style="display:${sel.includes('Other')?'block':'none'}"><input type="text" maxlength="30" placeholder="Other brand (max 30 characters)" value="${vfEsc(parts.otherBrand || '')}"></div>`;
+    }
+    return `<div class="vfDetail" id="vfDetail_${qid}_${idx}" style="display:${checked?'block':'none'}">${body}</div>`;
+  }
+
+  function xToggle(qid){
+    const q = Q[qid];
+    q.options.forEach((o, i)=>{
+      const box = document.getElementById(`vfDetail_${qid}_${i}`);
+      if(!box) return;
+      const radio = card.querySelector(`input[name="vfRadio_${qid}"][value="${CSS.escape(o.value)}"]`);
+      box.style.display = (radio && radio.checked) ? 'block' : 'none';
+    });
+  }
+
+  function validateOptx(qid, silent){
+    const q = Q[qid];
+    const setInvalid = silent ? function(){} : vfSetInvalid;
+    const checked = card.querySelector(`input[name="vfRadio_${qid}"]:checked`);
+    if(!checked){
+      if(q.required){ setInvalid(qid, 'Please choose one option.'); return false; }
+      answers[qid] = ''; delete xstate[qid]; return true;
+    }
+    const idx = q.options.findIndex(o=>o.value === checked.value);
+    const opt = q.options[idx];
+    const d = opt.detail, parts = {};
+    let text = opt.label;
+    if(d){
+      const box = document.getElementById(`vfDetail_${qid}_${idx}`);
+      if(d.kind === 'text'){
+        const v = (box.querySelector('input[data-xt]').value || '').trim();
+        if(!v || v.length > d.max){ setInvalid(qid, `Please specify (1-${d.max} characters).`); return false; }
+        parts.text = v; text = `${opt.label}: ${v}`;
+      } else if(d.kind === 'pair'){
+        const ins = box.querySelectorAll('input[data-xp]');
+        const a = (ins[0].value || '').trim(), b = (ins[1].value || '').trim();
+        if(!a || !b || a.length > d.max || b.length > d.max){ setInvalid(qid, `Fill both boxes (up to ${d.max} characters each).`); return false; }
+        parts.a = a; parts.b = b; text = d.fmt(a, b);
+      } else if(d.kind === 'brands'){
+        const brands = Array.from(box.querySelectorAll('input[data-xb]:checked')).map(i=>i.getAttribute('data-xb'));
+        if(!brands.length){ setInvalid(qid, 'Select at least one brand.'); return false; }
+        parts.brands = brands;
+        let shown = brands.slice();
+        if(brands.includes('Other')){
+          const ob = (box.querySelector('[data-xbother] input').value || '').trim();
+          if(!ob || ob.length > 30){ setInvalid(qid, 'Please specify the other brand (1-30 characters).'); return false; }
+          parts.otherBrand = ob;
+          shown = shown.map(b => b === 'Other' ? `Other (${ob})` : b);
+        }
+        text = `${opt.label}: ${shown.join(', ')}`;
+      }
+    }
+    answers[qid] = text;
+    xstate[qid] = { choice: opt.value, parts };
+    return true;
+  }
+
   function fieldHtml(qid, q){
     let inner = "";
+    if(q.type === 'optx'){
+      const st = (answers[qid] && xstate[qid]) ? xstate[qid] : {choice:null, parts:{}};
+      inner = `<div class="vfOptions">` + q.options.map((o, i)=>{
+        const checked = st.choice === o.value;
+        return `<div><label class="vfOpt ${checked?'checked':''}">
+          <input type="radio" name="vfRadio_${qid}" data-qid="${qid}" value="${vfEsc(o.value)}" ${checked?'checked':''}>
+          <span>${o.label}</span>
+        </label>${detailHtml(qid, i, o, st, checked)}</div>`;
+      }).join('') + `</div>`;
+    }
+    else
     if(q.type === 'select'){
       const val = answers[qid] || '';
       inner = `<select class="vfSelect" id="vfInput_${qid}" data-qid="${qid}">
@@ -3419,15 +3599,16 @@ const VisitForm = (function(){
       const val = answers[qid] || '';
       const inputmode = (q.type === 'number' || q.type === 'tel') ? 'numeric' : 'text';
       const maxlen = q.maxLen ? ` maxlength="${q.maxLen}"` : '';
-      inner = cxWrap(qid, q, `<input type="text" id="vfInput_${qid}" data-qid="${qid}" inputmode="${inputmode}"${maxlen} placeholder="Type your answer" value="${vfEsc(val)}">`, false);
+      inner = cxWrap(qid, q, `<input type="text" id="vfInput_${qid}" data-qid="${qid}" inputmode="${inputmode}"${maxlen}${q.readonly ? ' readonly tabindex="-1"' : ''} placeholder="${q.readonly ? 'Auto-filled from Master Data' : 'Type your answer'}" value="${vfEsc(val)}">`, false);
     }
     return `<div class="vfFieldWrap" id="vfFieldWrap_${qid}">${inner}<p class="vfErrorMsg" id="vfErrorMsg_${qid}"></p></div>`;
   }
 
   function qblockHtml(qid){
     const q = Q[qid];
+    const hideBlock = q.readonly && !answers[qid];     // auto-filled fields show only once MasterData has something for them
     return `
-      <div class="vfQBlock" id="vfQBlock_${qid}">
+      <div class="vfQBlock" id="vfQBlock_${qid}"${hideBlock ? ' style="display:none"' : ''}>
         <p class="vfQLabel">${q.label}${q.required ? '<span class="vfReq">*</span>' : ''}</p>
         ${q.help ? `<p class="vfQHelp">${q.help}</p>` : ''}
         ${fieldHtml(qid, q)}
@@ -3539,6 +3720,7 @@ const VisitForm = (function(){
     card.querySelectorAll('input[type=radio]').forEach(radio=>{
       radio.addEventListener('change', ()=>{
         const qid = radio.dataset.qid;
+        if(Q[qid] && Q[qid].type === 'optx') xToggle(qid);
         card.querySelectorAll(`input[name="vfRadio_${qid}"]`).forEach(r=>{
           r.closest('label.vfOpt').classList.toggle('checked', r.checked);
         });
@@ -3573,6 +3755,7 @@ const VisitForm = (function(){
       if(inp.type === 'radio' || inp.type === 'checkbox') return;
       const qid = Number(inp.dataset.qid);
       if(AUTOFILL_RULES[qid]) inp.addEventListener('blur', ()=> handleAutofillBlur(qid));
+      if(qid === 18) inp.addEventListener('blur', onShareBlur);
     });
     card.querySelectorAll('input[data-qid], textarea[data-qid]').forEach(inp=>{
       if(inp.type === 'radio' || inp.type === 'checkbox' || inp.dataset.cxWired) return;
@@ -3742,6 +3925,7 @@ const VisitForm = (function(){
     const q = Q[qid];
     clearInvalid(qid);
     const setInvalid = silent ? function(){} : vfSetInvalid;
+    if(q.type === 'optx') return validateOptx(qid, silent);
     if(q.type === 'select'){
       const el = document.getElementById(`vfInput_${qid}`);
       const val = el.value;
@@ -3814,6 +3998,7 @@ const VisitForm = (function(){
   }
 
   function goNext(){
+    if(currentPage === 'p5') applyShareInsights();     // pick up Status / scans even if the Share ID field never lost focus
     const page = PAGES[currentPage];
     const result = validatePage(currentPage, false);
     if(result !== true){
