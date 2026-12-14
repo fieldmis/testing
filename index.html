@@ -3278,10 +3278,10 @@ const VisitForm = (function(){
     18:{ type:"text", label:"Share ID", required:true, rx:RX.share, maxLen:10, err:"Enter a valid Share ID (8-10 letters/numbers)." },
     34:{ type:"text", label:"Linked Outlet Name", required:true, rx:RX.name, err:"Enter a valid outlet name." },
     19:{ type:"number", label:"Registered Mobile Number", required:true, rx:RX.mobile, maxLen:10, err:"Enter a valid 10-digit mobile number." },
-    20:{ type:"checkbox", label:"Segment", required:true, options:SEGMENTS.map(o=>({label:o,value:o})) },
-    21:{ type:"number", label:"Monthly Potential ( In Ltr )", required:true, rx:RX.ltr, maxLen:4, err:"Enter no of Litres only." },
     22:{ type:"number", label:"Linked Bizom ID", required:true, rx:RX.bizom, maxLen:6, err:"Enter a valid Bizom ID (4-6 digits)." },
     23:{ type:"text", label:"Linked Outlet Name", required:true, rx:RX.name, err:"Enter a valid outlet name." },
+    20:{ type:"checkbox", label:"Segment", required:true, options:SEGMENTS.map(o=>({label:o,value:o})) },
+    21:{ type:"number", label:"Monthly Potential ( In Ltr )", required:true, rx:RX.ltr, maxLen:4, err:"Enter no of Litres only." },
     24:{ type:"radio", label:"Purpose of the Visit", required:true,
          options:[
            {label:"SHA Campaign", value:"SHA Campaign"},
@@ -3315,7 +3315,7 @@ const VisitForm = (function(){
   };
 
   const PAGES = {
-    p1:{ title:"Daily Visit MIS", ids:[1,2],
+    p1:{ title:"Visit Type", ids:[1,2],
          branch:(a)=>{
            const v = a[2] && a[2].choice;
            if(v === "Distributor Meet") return "SUBMIT";
