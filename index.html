@@ -3332,12 +3332,11 @@ const VisitForm = (function(){
          options:[
            {label:"Order Collected", value:"Order Collected"},
            {label:"Inactive to Active Outlet", value:"Inactive to Active Outlet"},
-           {label:"First Time Premium Product Placement", value:"First Time Premium Product Placement"},
+           {label:"Outlet Upgraded", value:"Outlet Upgraded"},
            {label:"Order Already Collected by DSR", value:"Order Already Collected by DSR"},
            {label:"Stock Available", value:"Stock Available"},
-           {label:"Issue Resolution", value:"Issue Resolution"},
-           {label:"Payment / Outstanding Issue", value:"Payment / Outstanding Issue"},
-           {label:"Follow Up Required", value:"Follow Up Required"},           
+           {label:"O/S Issue", value:"O/S Issue"},
+           {label:"Follow Up Required", value:"Follow Up Required"},
            {label:"Other", value:"__other__", other:true}
          ]},
 
@@ -3455,8 +3454,8 @@ const VisitForm = (function(){
     p6:{ title:"Outlet Details", ids:[26,27,28,29,30],
          branch:(a)=>{
            const v = a[30] && a[30].choice;
-           const toP8 = ["Order Already Collected by DSR","Stock Available","Payment / Outstanding Issue","Follow Up Required"];
-           if(v === "Issue Resolution" || v === "__other__") return "pFinal";
+           const toP8 = ["Order Already Collected by DSR","Stock Available","O/S Issue","Follow Up Required"];
+           if(v === "__other__") return "pFinal";
            if(toP8.includes(v)) return "p8";
            return "p7";
          }},
@@ -4279,6 +4278,27 @@ const VisitForm = (function(){
     return parts.filter(p=>p).join(' – ');
   }
 
+  // Support sentence for the caption, built from the non-performance / support answers that are on the
+  // current path (any visit type):
+  //   reason + support:  "Mechanic is not performing due to <Reason>. <Support Type> support required <Support Required>."
+  //   "No Support Required" chosen:  "User is not performing due to <Reason>."
+  //   support only (conversion to Shell, outlet performing well, mechanic Support Required purpose):
+  //                      "<Support Type> support required [<Support Required>]."
+  function captionSupportLine(visitType){
+    const onPath = new Set(getPathQuestionIds());
+    const pick = (ids) => { for(const id of ids){ if(!onPath.has(id)) continue; const t = captionAnswerText(id); if(t) return t; } return ''; };
+    const clean = (t) => t.replace(/^Other:\s*/i, '');
+    const reason = clean(pick([37, 42]));
+    const req = pick([38, 41, 43, 44]);
+    const type = clean(pick([39, 45]));
+    if(reason && /^No Support Required/i.test(req)) return `User is not performing due to ${reason}.`;
+    const who = /Mechanic/i.test(visitType) ? 'Mechanic' : 'Outlet';
+    const parts = [];
+    if(reason) parts.push(`${who} is not performing due to ${reason}.`);
+    if(type) parts.push((/support$/i.test(type) ? `${type} required` : `${type} support required`) + (req ? ` ${req}` : '') + '.');
+    return parts.join(' ');
+  }
+
   // Builds the WhatsApp caption for the visit-end selfie. The lines are
   // chosen by the Type of Visit that was picked (question 2), so answers
   // from a different branch can never leak into the caption.
@@ -4311,6 +4331,7 @@ const VisitForm = (function(){
       add('Mechanic Name', captionAnswerText(34));
       add('Linked Outlet', captionJoin([captionAnswerText(22), captionAnswerText(23)]));
       add('Outcome', captionJoin([captionAnswerText(24), captionAnswerText(25)]));
+      add('Scan Status', captionJoin([captionAnswerText(35), captionAnswerText(36)]));   // Growing / Declining / Stable / Lost + 3-month scans
 
     } else if(visitType === 'Existing Outlet / IWS Visit'){
       add('Outlet Details', captionJoin([captionAnswerText(26), captionAnswerText(27)]));
@@ -4320,8 +4341,14 @@ const VisitForm = (function(){
       let tail = '';
       if(q31) tail = `${q31} Ltr`;
       else if(q32) tail = captionJoin(['Volume Plan', q32]);
-      add('Outcome', tail ? captionJoin([q30, tail]) : q30);
+      const c30 = answers[30] && answers[30].choice;
+      const heading = ['Order Collected','Inactive to Active Outlet','Outlet Upgraded'].includes(c30) ? 'Outcome' : 'Outlet Status';
+      add(heading, tail ? captionJoin([q30, tail]) : q30);
     }
+
+    // Support lines go just before the remarks
+    const supportLine = captionSupportLine(visitType);
+    if(supportLine) lines.push(supportLine);
 
     // Remarks: 33 (Final Remarks — always the last page before submit)
     add('Remarks', captionAnswerText(33));
