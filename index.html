@@ -962,7 +962,7 @@ function armHomeBackExit(){
   }
   homeBackArmed = true;
   toast('Tap Back again to exit');
-  homeBackArmTimer = setTimeout(()=>{ homeBackArmed = false; }, 2000);
+  homeBackArmTimer = setTimeout(()=>{ homeBackArmed = false; }, 1000);
 }
 
 /* Home needs at least one app history entry BELOW it, so a Back press raises popstate here instead of closing the app.
