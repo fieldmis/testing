@@ -369,6 +369,17 @@
     label.vfOpt.checked{border-color:var(--text);background:var(--accent-tint);}
     .vfOtherInput{margin-top:8px;}
     .vfDetail{margin:8px 0 2px;}
+    /* Q / F toggle beside an option */
+    .vfOptRow{display:flex;align-items:stretch;gap:8px;}
+    .vfOptRow>label.vfOpt{flex:1;min-width:0;}
+    .vfQF{display:none;flex:none;align-self:stretch;border-radius:12px;overflow:hidden;border:1.5px solid rgba(0,0,0,.15);}
+    .vfQFBtn{min-width:46px;border:0;margin:0;padding:0 10px;font:inherit;font-weight:800;font-size:1rem;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+    .vfQFBtn.q{color:#15803d;background:rgba(22,163,74,.12);}
+    .vfQFBtn.q.on{background:#16a34a;color:#fff;}
+    .vfQFBtn.f{color:#c2610c;background:rgba(245,124,0,.14);}
+    .vfQFBtn.f.on{background:#f57c00;color:#fff;}
+    .vfQFHint{font-size:.75rem;color:var(--muted);margin-top:6px;}
+    .vfSection.locked .vfQFBtn{pointer-events:none;}
     /* tap-to-select tiles (Segment, Brand Shift): 3 per row, no visible checkbox */
     .vfOptions.vfGrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
     .vfGrid3 label.vfOpt{position:relative;justify-content:center;align-items:center;text-align:center;padding:12px 6px;cursor:pointer;}
@@ -920,7 +931,7 @@ function renderScreen(id, direction){
   if(id==='screen-exceltool' && session) renderDbDownloadCard();
   if(id==='screen-dashboard' && session){ dashPlayParked(el); loadDashboardStats(); loadKpi(); prefetchDocs(); }
   if(id==='screen-dashboard') renderSyncBadge();
-  if(id==='screen-dashboard') ensureHomeBackGuardEntry();
+  if(id==='screen-dashboard'){ ensureHomeBackGuardEntry(); setTimeout(normalizeHomeHistory, 80); }
 }
 let suppressHistoryPush = false; // true only while restoring a page after reload
 function histDepth(){ return (history.state && history.state.depth) || 0; }   // 0 = first entry of this app session
@@ -938,47 +949,67 @@ function replaceScreen(id, direction){
 }
 function goBack(){ history.back(); }
 
-let homeBackArmed = false;
-let homeBackArmTimer = null;
+/* ---- "Tap Back again to exit" ----
+   First Back on the home screen shows the warning and starts a 10-minute window. During that window a Back on the
+   home screen leaves the app at once and the warning is not shown again. The window is kept in localStorage so it
+   also covers re-opening the app. While the window is open the home screen sits on the app's FIRST history entry, so
+   the very next system Back press closes the app natively (no timers, nothing to wait for). */
+var EXIT_GRACE_MS = 10 * 60 * 1000;
+var EXIT_GRACE_KEY = 'fos_exit_grace_until';
+var exitGraceMem = 0;
+var exitGraceTimer = null;
+function exitGraceActive(){
+  let t = exitGraceMem || 0;
+  try{ t = Math.max(t, Number(localStorage.getItem(EXIT_GRACE_KEY) || 0)); }catch(e){}
+  return Date.now() < t;
+}
+function startExitGrace(){
+  exitGraceMem = Date.now() + EXIT_GRACE_MS;
+  try{ localStorage.setItem(EXIT_GRACE_KEY, String(exitGraceMem)); }catch(e){}
+  clearTimeout(exitGraceTimer);
+  // When the window ends, put the guard entry back so the next Back shows the warning again.
+  exitGraceTimer = setTimeout(()=>{ if(session && isHomeScreenActive()) ensureHomeBackGuardEntry(); }, EXIT_GRACE_MS + 500);
+}
 function isHomeScreenActive(){
   const el = document.getElementById('screen-dashboard');
   return !!(el && el.classList.contains('active'));
 }
-let homeExiting = false;
 function exitAppNow(){
   const AppPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   if(AppPlugin){ AppPlugin.exitApp(); return; }
-  // Browser / installed PWA: walk back out of the app's history entries.
-  homeExiting = true;
-  setTimeout(()=>{ homeExiting = false; }, 1500);
-  history.back();
+  history.back();     // browser / installed PWA: leaves the app when no earlier entry is left
 }
+/* Back on the home screen (native app and shared logic): warn once, then exit on the next Back. */
 function armHomeBackExit(){
-  if(homeBackArmed){
-    clearTimeout(homeBackArmTimer);
-    homeBackArmed = false;
-    exitAppNow();
-    return;
-  }
-  homeBackArmed = true;
+  if(exitGraceActive()){ startExitGrace(); exitAppNow(); return; }
+  startExitGrace();
   toast('Tap Back again to exit');
-  homeBackArmTimer = setTimeout(()=>{ homeBackArmed = false; }, 3000);
 }
 
 /* Home needs at least one app history entry BELOW it, so a Back press raises popstate here instead of closing the app.
    The entry is added immediately (no tap needed): it becomes the top entry, so the browser's rule about skipping
-   entries added without a tap can never hide the entry underneath. */
+   entries added without a tap can never hide the entry underneath. Not added while the 10-minute window is open:
+   then Back must close the app straight away. */
 function ensureHomeBackGuardEntry(){
+  if(exitGraceActive()) return;
   if(histDepth() >= 1) return;
   history.pushState({screen:'screen-dashboard', depth:histDepth()+1}, '', '#screen-dashboard');
 }
+/* Inside the 10-minute window the home screen must sit on the first history entry. */
+var collapsingHome = false;
+function normalizeHomeHistory(){
+  if(!session || !isHomeScreenActive() || !exitGraceActive()) return;
+  const d = histDepth();
+  if(d < 1) return;
+  collapsingHome = true;
+  setTimeout(()=>{ collapsingHome = false; }, 800);   // safety: never leave the flag set
+  history.go(-d);
+}
 
 let vfPopGuard = false;
-let homeUndo = false;
 window.addEventListener('popstate', (e)=>{
-  // The undo step below (history.go(1)) raises one more popstate; ignore that one.
+  if(collapsingHome){ collapsingHome = false; return; }   // our own step back to the first entry
   if(vfPopGuard){ vfPopGuard = false; return; }
-  if(homeUndo){ homeUndo = false; return; }          // the step-forward below raises one more popstate; ignore it
   // Visit report with an earlier question page: Back/swipe goes to that page, not out to the home screen.
   if(session && document.getElementById('screen-visitreport').classList.contains('active') && VisitForm.canStepBack()){
     vfPopGuard = true;
@@ -996,15 +1027,13 @@ window.addEventListener('popstate', (e)=>{
     return;
   }
   if(isHomeScreenActive()){
-    if(homeExiting){ history.back(); return; }
-    // On the home screen, back NEVER navigates anywhere — it only ever
-    // arms or confirms the "tap again to exit" warning. This check runs
-    // first and ignores whatever screen the popped history entry claims,
-    // so a stale/missing entry can never route this case to login.
-    if(homeBackArmed){ armHomeBackExit(); return; }   // second Back within 2 s: leave the app
-    armHomeBackExit();                                // first Back: show the warning ...
-    homeUndo = true; setTimeout(()=>{ homeUndo = false; }, 800);
-    history.go(1);                                    // ... and step forward again, so the next Back works the same way
+    // On the home screen, back NEVER navigates anywhere: it only warns, or leaves the app when the warning was
+    // already shown within the last 10 minutes. This runs first and ignores whatever screen the popped history
+    // entry claims, so a stale/missing entry can never route this case to login.
+    if(exitGraceActive()){ startExitGrace(); exitAppNow(); return; }
+    startExitGrace();
+    toast('Tap Back again to exit');
+    normalizeHomeHistory();      // from here the next Back closes the app natively
     return;
   }
   let id = (e.state && e.state.screen) || 'screen-login';
@@ -1019,6 +1048,10 @@ window.addEventListener('popstate', (e)=>{
 // The app restores scroll itself per screen; the browser's automatic per-history-entry restore fought it (wrong offsets after Back).
 if('scrollRestoration' in history) history.scrollRestoration = 'manual';
 history.replaceState({screen:'screen-login', depth:histDepth()}, '', location.href);
+// Back in the foreground after the 10-minute window ran out: bring the warning guard back.
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState === 'visible' && session && isHomeScreenActive()) ensureHomeBackGuardEntry();
+});
 
 /* ---- Android hardware/gesture back button ----
    On Android, the system back gesture (and the 3-button nav back key) can
@@ -3314,10 +3347,13 @@ const VisitForm = (function(){
     22:{ type:"number", label:"Linked Bizom ID", required:true, rx:RX.bizom, maxLen:6, err:"Enter a valid Bizom ID (4-6 digits)." },
     23:{ type:"text", label:"Linked Outlet Name", required:true, rx:RX.name, err:"Enter a valid outlet name." },
     24:{ type:"radio", label:"Purpose of the Visit", required:true,
+         // Q (Qualified, green) / F (Follow-Up, orange) toggle beside these options; the pick is kept in answers[48]
+         qf:["SHA Campaign","Winter Bonanza","Inactive to Active","Activate with 5 Scans"],
          options:[
            {label:"SHA Campaign", value:"SHA Campaign"},
+           {label:"Winter Bonanza", value:"Winter Bonanza"},
            {label:"Inactive to Active", value:"Inactive to Active"},
-           {label:"Activate With 5 Coupons", value:"Activate With 5 Coupons"},
+           {label:"Activate with 5 Scans", value:"Activate with 5 Scans"},
            {label:"Issue Resolution", value:"Issue Resolution"},
            {label:"Support Required", value:"Support Required"},      // hidden when the Share ID's Status is Declining / Lost
            {label:"Other", value:"__other__", other:true}
@@ -3441,7 +3477,7 @@ const VisitForm = (function(){
     p4:{ title:"New Enrollment Details", ids:[15,16,17], branch:()=>"pFinal" },
 
     p5:{ title:"Mechanic Details", ids:[18,34,19,22,23,20,21,35,36,24],
-         conditional:{ trigger:24, showValue:["SHA Campaign","Inactive to Active","Activate With 5 Coupons"], extraIds:[25] },
+         conditional:{ trigger:24, showValue:["SHA Campaign","Winter Bonanza","Inactive to Active","Activate with 5 Scans"], extraIds:[25] },
          // Share ID status Declining / Lost (MasterData) -> non-performance questions before the final remarks
          branch:(a)=>{
            const info = getShareInsights(a[18]);
@@ -3641,13 +3677,21 @@ const VisitForm = (function(){
     }
     else if(q.type === 'radio'){
       const stored = answers[qid] || {choice:null, otherText:''};
+      const qfSet = q.qf || [];
       inner = `<div class="vfOptions">` + q.options.map((o)=>{
         const checked = stored.choice === o.value;
-        return `<label class="vfOpt ${checked?'checked':''}">
+        const label = `<label class="vfOpt ${checked?'checked':''}">
           <input type="radio" name="vfRadio_${qid}" data-qid="${qid}" value="${vfEsc(o.value)}" ${checked?'checked':''}>
           <span>${o.label}</span>
         </label>`;
-      }).join('') + `</div>`;
+        if(!qfSet.includes(o.value)) return label;
+        const t = checked ? (answers[48] || '') : '';
+        return `<div class="vfOptRow">${label}
+          <div class="vfQF" data-qf-qid="${qid}" data-qf-for="${vfEsc(o.value)}" style="display:${checked?'flex':'none'}">
+            <button type="button" class="vfQFBtn q ${t==='Q'?'on':''}" data-qid="48" data-qf="Q" aria-label="Qualified">Q</button>
+            <button type="button" class="vfQFBtn f ${t==='F'?'on':''}" data-qid="48" data-qf="F" aria-label="Follow-Up">F</button>
+          </div></div>`;
+      }).join('') + `</div>` + (qfSet.length ? `<div class="vfQFHint" id="vfQFHint_${qid}" style="display:${qfSet.includes(stored.choice)?'block':'none'}">Q = Qualified &nbsp;·&nbsp; F = Follow-Up</div>` : '');
       const otherOpt = q.options.find(o=>o.other);
       if(otherOpt){
         const show = stored.choice === otherOpt.value;
@@ -3796,6 +3840,13 @@ const VisitForm = (function(){
       radio.addEventListener('change', ()=>{
         const qid = radio.dataset.qid;
         if(Q[qid] && Q[qid].type === 'optx') xToggle(qid);
+        if(Q[qid] && Q[qid].qf){
+          delete answers[48];                                                    // a new option starts without a Q / F pick
+          card.querySelectorAll(`.vfQF[data-qf-qid="${qid}"] .vfQFBtn`).forEach(b=>b.classList.remove('on'));
+          const showQF = Q[qid].qf.includes(radio.value);
+          card.querySelectorAll(`.vfQF[data-qf-qid="${qid}"]`).forEach(el=>{ el.style.display = (showQF && el.dataset.qfFor === radio.value) ? 'flex' : 'none'; });
+          const hint = document.getElementById(`vfQFHint_${qid}`); if(hint) hint.style.display = showQF ? 'block' : 'none';
+        }
         card.querySelectorAll(`input[name="vfRadio_${qid}"]`).forEach(r=>{
           r.closest('label.vfOpt').classList.toggle('checked', r.checked);
         });
@@ -3814,6 +3865,14 @@ const VisitForm = (function(){
         if(BRANCH_TRIGGER[pageId] === Number(qid)) maybeAutoAdvance(pageId);
       });
     });
+    card.querySelectorAll('.vfQFBtn').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const wrap = btn.closest('.vfQF');
+        wrap.querySelectorAll('.vfQFBtn').forEach(b=>b.classList.toggle('on', b === btn));
+        answers[48] = btn.dataset.qf;
+        clearInvalid(Number(wrap.dataset.qfQid));
+      });
+    });
     card.querySelectorAll('select[data-qid]').forEach(sel=>{
       sel.addEventListener('change', ()=>{
         if(BRANCH_TRIGGER[pageId] != null && answers[BRANCH_TRIGGER[pageId]] && answers[BRANCH_TRIGGER[pageId]].choice){
@@ -3824,6 +3883,14 @@ const VisitForm = (function(){
     card.querySelectorAll('input[type=checkbox]').forEach(chk=>{
       chk.addEventListener('change', ()=>{
         chk.closest('label.vfOpt').classList.toggle('checked', chk.checked);
+        // Brand Shift: ticking "Other" opens the box for the brand name
+        if(chk.dataset.xb === 'Other'){
+          const box = chk.closest('.vfDetail') && chk.closest('.vfDetail').querySelector('[data-xbother]');
+          if(box){
+            box.style.display = chk.checked ? 'block' : 'none';
+            if(chk.checked){ const t = box.querySelector('input'); if(t) setTimeout(()=>t.focus(), 0); }
+          }
+        }
       });
     });
     card.querySelectorAll('input[data-qid]').forEach(inp=>{
@@ -4019,6 +4086,10 @@ const VisitForm = (function(){
         otherText = (document.getElementById(`vfOtherInput_${qid}`)||{}).value || '';
         if(!RX.other.test(otherText.trim())){ setInvalid(qid,'Please specify (2-200 characters).'); return false; }
       }
+      if(q.qf){
+        if(q.qf.includes(val) && !answers[48]){ setInvalid(qid,'Tap Q (Qualified) or F (Follow-Up) for this option.'); return false; }
+        if(!q.qf.includes(val)) delete answers[48];
+      }
       answers[qid] = { choice: val, otherText: otherText };
       return true;
     }
@@ -4197,6 +4268,10 @@ const VisitForm = (function(){
       let display = v;
       if(q.type === 'radio'){
         display = v.choice === '__other__' ? `Other: ${v.otherText}` : v.choice;
+        if(q.qf && q.qf.includes(v.choice) && answers[48] === 'Q'){
+          display = `Q-${v.choice}`;                  // Qualified: the Google Sheet receives e.g. "Q-SHA Campaign"
+          pathAnswers[id] = display;
+        }                                             // Follow-Up (F): the sheet gets the plain option, as before
       } else if(q.type === 'checkbox'){
         display = v.join(', ');
       }
@@ -4330,7 +4405,18 @@ const VisitForm = (function(){
       add('Share ID', captionAnswerText(18));
       add('Mechanic Name', captionAnswerText(34));
       add('Linked Outlet', captionJoin([captionAnswerText(22), captionAnswerText(23)]));
-      add('Outcome', captionJoin([captionAnswerText(24), captionAnswerText(25)]));
+      const c24 = answers[24] && answers[24].choice;
+      const purposeText = captionAnswerText(24);
+      const hasQF = Q[24].qf.includes(c24);
+      const scansText = hasQF ? captionAnswerText(25) : '';
+      if(hasQF && answers[48] === 'Q'){
+        // Qualified: SHA / Winter Bonanza read "Qualified in ...", the other two stay as they were
+        const shown = (c24 === 'SHA Campaign' || c24 === 'Winter Bonanza') ? `Qualified in ${purposeText}` : purposeText;
+        add('Outcome', captionJoin([shown, scansText]));
+      } else if(purposeText){
+        // F toggled, or any other purpose (Issue Resolution, Support Required, Other): no "Outcome" heading
+        lines.push(captionJoin([`Follow Up for ${purposeText}`, scansText]));
+      }
       add('Scan Status', captionJoin([captionAnswerText(35), captionAnswerText(36)]));   // Growing / Declining / Stable / Lost + 3-month scans
 
     } else if(visitType === 'Existing Outlet / IWS Visit'){
