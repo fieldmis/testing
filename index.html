@@ -374,9 +374,11 @@
     .vfPerfTitle{font-weight:800;font-size:.9rem;margin:0 0 6px;}
     .vfPerfSub{font-size:.72rem;color:var(--muted);margin:0 0 6px;}
     .vfPerfT{width:100%;border-collapse:collapse;font-size:.8rem;margin-bottom:10px;}
-    .vfPerfT th{font-weight:700;text-align:right;padding:4px 4px;border-bottom:1.5px solid rgba(0,0,0,.15);white-space:nowrap;}
+    .vfPerfT th{font-weight:700;text-align:center;padding:4px 4px;border-bottom:1.5px solid rgba(0,0,0,.15);white-space:nowrap;}
     .vfPerfT th:first-child,.vfPerfT td:first-child{text-align:left;}
-    .vfPerfT td{text-align:right;padding:5px 4px;border-bottom:1px solid rgba(0,0,0,.07);white-space:nowrap;}
+    .vfPerfT td{padding:5px 4px;border-bottom:1px solid rgba(0,0,0,.07);white-space:nowrap;vertical-align:middle;}
+    .vfPerfT td.ar{text-align:center;width:1%;}
+    .vfPC{display:flex;justify-content:space-between;gap:12px;min-width:76px;}
     .vfPerfT td:first-child{white-space:normal;word-break:break-word;font-weight:600;}
     .vfPerfT tr.tot td{font-weight:800;border-top:1.5px solid rgba(0,0,0,.15);border-bottom:0;}
     .vfPerfT tr.hid{display:none;}
@@ -3359,6 +3361,10 @@ const VisitForm = (function(){
     17:{ type:"text", label:"Linked Outlet Name", required:true, rx:RX.name, err:"Enter a valid outlet name." },
 
     18:{ type:"text", label:"Share ID", required:true, rx:RX.share, maxLen:10, err:"Enter a valid Share ID (8-10 letters/numbers)." },
+    // Existing Mechanic: category of the Share ID user. Its letter is put in front of the Visit Type in the Google Sheet
+    // ("M-Existing Mechanic Visit"); the caption is not affected.
+    49:{ type:"radio", label:"Category", required:true, grid3:true,
+         options:[ {label:"M", value:"M"}, {label:"W", value:"W"}, {label:"R", value:"R"} ] },
     34:{ type:"text", label:"Workshop/Mechanic Name", required:true, rx:RX.name, err:"Enter a valid outlet name." },
     19:{ type:"number", label:"Registered Mobile Number", required:true, rx:RX.mobile, maxLen:10, err:"Enter a valid 10-digit mobile number." },
     20:{ type:"checkbox", label:"Segment", required:true, grid3:true, options:SEGMENTS.map(o=>({label:o,value:o})) },
@@ -3495,7 +3501,7 @@ const VisitForm = (function(){
 
     p4:{ title:"New Enrollment Details", ids:[15,16,17], branch:()=>"pFinal" },
 
-    p5:{ title:"Mechanic Details", ids:[18,34,19,22,23,20,21,35,36,24],
+    p5:{ title:"Mechanic Details", ids:[18,49,34,19,22,23,20,21,35,36,24],
          conditional:{ trigger:24, showValue:["SHA Campaign","Winter Bonanza","Inactive to Active","Activate with 5 Scans"], extraIds:[25] },
          // Share ID status Declining / Lost (MasterData) -> non-performance questions before the final remarks
          branch:(a)=>{
@@ -3663,52 +3669,46 @@ const VisitForm = (function(){
     const thruTxt = tp.length === 3 ? `${tp[2]}-${MON[tp[1] - 1]}` : '';
     const rec = (data.d || {})[id];
     if(data.empty || !rec) return `<div class="vfPerfNote">No ${slot.noun} found for this ID in the last 3 months${thruTxt ? ` (data till ${thruTxt})` : ''}.</div>`;
-    const [c1, c2] = data.cols;                                          // e.g. Scans, Litres  /  Litres, Pcs
-    const volIdx = data.cols.indexOf('Litres');                          // arrows follow litres
+    const volIdx = data.cols.indexOf('Litres');                          // right-hand number = litres
+    const cntIdx = volIdx === 0 ? 1 : 0;                                 // left-hand number = scans (mechanic) / pieces (outlet)
+    const leftName = data.cols[cntIdx];
 
     const now = new Date(Date.now() + IST_OFFSET_MS);
     const cur = perfYM(now, 0), p1 = perfYM(now, 1), p2 = perfYM(now, 2);
     const map = (mk) => { const o = {}; (rec[mk] || []).forEach(r => { o[r[0]] = [r[1], r[2]]; }); return o; };
     const mCur = map(cur.key), mP1 = map(p1.key), mP2 = map(p2.key);
-    const cell = (v) => v ? `${perfNum(v[0])} · ${perfNum(v[1])}` : '–';
-    const sum = (m) => Object.values(m).reduce((a, v) => [a[0] + v[0], a[1] + v[1]], [0, 0]);
-    const LIMIT = 8;
+    const add = (x, y) => [(x ? x[0] : 0) + (y ? y[0] : 0), (x ? x[1] : 0) + (y ? y[1] : 0)];
+    const comb = {};                                                     // last two months together
+    new Set([...Object.keys(mP2), ...Object.keys(mP1)]).forEach(p => { comb[p] = add(mP2[p], mP1[p]); });
+    const vol = (v) => v ? v[volIdx] : 0;
+    const prods = Array.from(new Set([...Object.keys(comb), ...Object.keys(mCur)]));
+    prods.sort((a, b) => (vol(comb[b]) + vol(mCur[b])) - (vol(comb[a]) + vol(mCur[a])));
 
-    // ---- last two months
-    const prods = Array.from(new Set([...Object.keys(mP2), ...Object.keys(mP1)]));
-    prods.sort((a, b) => ((mP1[b] ? mP1[b][volIdx] : 0) + (mP2[b] ? mP2[b][volIdx] : 0)) - ((mP1[a] ? mP1[a][volIdx] : 0) + (mP2[a] ? mP2[a][volIdx] : 0)));
-    let html = `<p class="vfPerfTitle">Performance</p><p class="vfPerfSub">${c1} · ${c2}, product wise</p>`;
-    if(prods.length){
-      html += `<table class="vfPerfT"><thead><tr><th>Product</th><th>${p2.mon}</th><th>${p1.mon}</th></tr></thead><tbody>` +
-        prods.map((p, i) => `<tr class="${i >= LIMIT ? 'hid' : ''}" data-g="a"><td>${vfEsc(p)}</td><td>${cell(mP2[p])}</td><td>${cell(mP1[p])}</td></tr>`).join('') +
-        `<tr class="tot"><td>Total</td><td>${cell(sum(mP2))}</td><td>${cell(sum(mP1))}</td></tr></tbody></table>`;
-      if(prods.length > LIMIT) html += `<button type="button" class="vfPerfMore" data-g="a">Show all ${prods.length} products</button>`;
-    } else {
-      html += `<div class="vfPerfNote" style="margin-bottom:10px">Nothing in ${p2.mon} or ${p1.mon}.</div>`;
-    }
-
-    // ---- current month so far, with an arrow against last month's pace
-    const upto = (tp[0] === cur.y && tp[1] - 1 === cur.m) ? tp[2] : 0;   // day of the month the data reaches (0 = no data this month yet)
-    if(!upto){
-      html += `<p class="vfPerfTitle">${cur.mon} so far</p><div class="vfPerfNote">No ${cur.mon} data yet (data till ${thruTxt}).</div>`;
-      return html;
-    }
-    const prevDays = new Date(Date.UTC(p1.y, p1.m + 1, 0)).getUTCDate();
-    const pace = upto / prevDays;                                        // share of last month that has passed
-    const arrow = (c, pv) => {
-      const exp = (pv ? pv[volIdx] : 0) * pace, got = c ? c[volIdx] : 0;
+    const upto = (tp[0] === cur.y && tp[1] - 1 === cur.m) ? tp[2] : 0;   // day of this month the data reaches (0 = none yet)
+    const dim = (y, m) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    function sum2(m){ return Object.values(m).reduce((a, v) => [a[0] + v[0], a[1] + v[1]], [0, 0]); }
+    const arrow = (c, cb) => {
+      if(!upto) return '';
+      const days = dim(p2.y, p2.m) + dim(p1.y, p1.m);
+      const exp = (vol(cb) / days) * upto, got = vol(c);
       if(!exp && !got) return '<span class="flat">–</span>';
       return got >= exp ? '<span class="up">▲</span>' : '<span class="down">▼</span>';
     };
-    const cprods = Array.from(new Set([...Object.keys(mCur), ...Object.keys(mP1)]));
-    cprods.sort((a, b) => (mCur[b] ? mCur[b][volIdx] : 0) - (mCur[a] ? mCur[a][volIdx] : 0));
-    const totCur = sum(mCur), totP1 = sum(mP1);
-    html += `<p class="vfPerfTitle">${cur.mon} so far <span style="font-weight:600">(till ${thruTxt})</span></p>` +
-            `<p class="vfPerfSub">▲ / ▼ = ahead of / behind ${p1.mon}'s pace (litres)</p>` +
-            `<table class="vfPerfT"><thead><tr><th>Product</th><th>${cur.mon}</th><th></th></tr></thead><tbody>` +
-            cprods.map((p, i) => `<tr class="${i >= LIMIT ? 'hid' : ''}" data-g="b"><td>${vfEsc(p)}</td><td>${cell(mCur[p])}</td><td>${arrow(mCur[p], mP1[p])}</td></tr>`).join('') +
-            `<tr class="tot"><td>Total</td><td>${cell(totCur)}</td><td>${arrow(totCur, totP1)}</td></tr></tbody></table>`;
-    if(cprods.length > LIMIT) html += `<button type="button" class="vfPerfMore" data-g="b">Show all ${cprods.length} products</button>`;
+    const cell = (v) => v
+      ? `<div class="vfPC"><span>${perfNum(v[cntIdx])}</span><span>${perfNum(v[volIdx])}</span></div>`
+      : '<div class="vfPC"><span>–</span><span></span></div>';
+    const LIMIT = 8;
+
+    let html = `<p class="vfPerfTitle">Performance</p>` +
+      `<p class="vfPerfSub">${leftName} (left) · Litres (right)${upto ? ` &nbsp;|&nbsp; ▲ / ▼ = ahead of / behind the ${p2.mon}–${p1.mon} daily average` : ''}</p>`;
+    if(!prods.length){
+      return html + `<div class="vfPerfNote">Nothing in ${p2.mon}, ${p1.mon} or ${cur.mon}${thruTxt ? ` (data till ${thruTxt})` : ''}.</div>`;
+    }
+    html += `<table class="vfPerfT"><thead><tr><th>Product</th><th>${p2.mon} &amp; ${p1.mon}</th><th>${cur.mon}${upto ? ` till ${upto}` : ''}</th><th></th></tr></thead><tbody>` +
+      prods.map((p, i) => `<tr class="${i >= LIMIT ? 'hid' : ''}" data-g="a"><td>${vfEsc(p)}</td><td>${cell(comb[p])}</td><td>${cell(mCur[p])}</td><td class="ar">${arrow(mCur[p], comb[p])}</td></tr>`).join('') +
+      `<tr class="tot"><td>Total</td><td>${cell(sum2(comb))}</td><td>${cell(sum2(mCur))}</td><td class="ar">${arrow(sum2(mCur), sum2(comb))}</td></tr></tbody></table>`;
+    if(prods.length > LIMIT) html += `<button type="button" class="vfPerfMore" data-g="a">Show all ${prods.length} products</button>`;
+    if(!upto) html += `<div class="vfPerfNote">No ${cur.mon} data yet (data till ${thruTxt}).</div>`;
     return html;
   }
 
@@ -3811,7 +3811,7 @@ const VisitForm = (function(){
     else if(q.type === 'radio'){
       const stored = answers[qid] || {choice:null, otherText:''};
       const qfSet = q.qf || [];
-      inner = `<div class="vfOptions">` + q.options.map((o)=>{
+      inner = `<div class="vfOptions${q.grid3 ? ' vfGrid3' : ''}">` + q.options.map((o)=>{
         const checked = stored.choice === o.value;
         const label = `<label class="vfOpt ${checked?'checked':''}">
           <input type="radio" name="vfRadio_${qid}" data-qid="${qid}" value="${vfEsc(o.value)}" ${checked?'checked':''}>
@@ -4413,6 +4413,11 @@ const VisitForm = (function(){
       }
       lines.push(`${String(id).padStart(2,'0')}. ${q.label}\n    -> ${display}`);
     });
+    // Existing Mechanic: the sheet gets the category letter in front of the Visit Type (e.g. "R-Existing Mechanic Visit"),
+    // so Share ID and every other column stay exactly as they were. Display and caption stay plain.
+    const cat = answers[49] && answers[49].choice;
+    const vt = pathAnswers[2] && pathAnswers[2].choice;
+    if(cat && vt === 'Existing Mechanic Visit') pathAnswers[2] = `${cat}-${vt}`;
     return { pathAnswers, lines };
   }
 
