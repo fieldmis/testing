@@ -372,23 +372,21 @@
     /* performance card (display only, never submitted) */
     .vfPerf{margin:4px 0 18px;padding:10px 12px;border:1px solid rgba(0,0,0,.12);border-radius:14px;background:rgba(0,0,0,.03);}
     .vfPerfTitle{font-weight:800;font-size:.9rem;margin:0 0 6px;}
-    .vfPerfSub{font-size:.72rem;color:var(--muted);margin:0 0 6px;}
-    /* one card per product: the two periods sit in their own tiles, so the numbers can never run into each other */
-    .vfPRow{display:flex;}
-    .vfPRow>div{flex:1 1 0;min-width:0;}
-    .vfPRow>div+div{margin-left:10px;}
-    .vfPHead{padding:0 11px;}
-    .vfPHead>div{text-align:center;font-size:.74rem;font-weight:800;color:var(--muted);padding-bottom:6px;}
-    .vfPCard{background:var(--card,#fff);border:1px solid rgba(0,0,0,.1);border-radius:12px;padding:8px 10px 10px;margin-bottom:8px;}
-    .vfPCard.hid{display:none;}
-    .vfPCard.tot{background:rgba(0,0,0,.06);border-color:rgba(0,0,0,.22);}
-    .vfPCTop{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:800;font-size:.88rem;}
-    .vfPCName{min-width:0;word-break:break-word;}
-    .vfPCTop .ar{margin-left:8px;flex:none;}
-    .vfPT{background:rgba(0,0,0,.05);border-radius:9px;padding:7px 10px;font-size:.88rem;}
-    .vfPT.cur{background:rgba(251,206,7,.22);}
+    /* compact table; the two period columns are separate coloured blocks (grey = last two months, yellow = this month) */
+    .vfPerf{overflow-x:auto;}
+    .vfPerfT{width:100%;border-collapse:separate;border-spacing:6px 0;font-size:.8rem;margin-bottom:10px;}
+    .vfPerfT th{font-weight:800;text-align:center;padding:6px 8px;white-space:nowrap;font-size:.76rem;}
+    .vfPerfT td{padding:6px 8px;border-bottom:1px solid rgba(0,0,0,.08);white-space:nowrap;vertical-align:middle;}
+    .vfPerfT td:first-child{white-space:normal;word-break:break-word;font-weight:600;padding-left:2px;}
+    .vfPerfT td.ar{text-align:center;width:1%;padding:6px 2px;}
+    .vfPerfT th.p,.vfPerfT td.p{background:rgba(0,0,0,.06);}
+    .vfPerfT th.c,.vfPerfT td.c{background:rgba(251,206,7,.26);}
+    .vfPerfT th.p,.vfPerfT th.c{border-radius:10px 10px 0 0;}
+    .vfPerfT tr.tot td{font-weight:800;border-bottom:0;}
+    .vfPerfT tr.tot td.p,.vfPerfT tr.tot td.c{border-radius:0 0 10px 10px;}
+    .vfPerfT tr.hid{display:none;}
     .vfPC{display:flex;justify-content:space-between;}
-    .vfPC span+span{margin-left:12px;}
+    .vfPC span+span{margin-left:14px;}
     .vfPerf .up{color:#16a34a;font-weight:800;}
     .vfPerf .down{color:#dc2626;font-weight:800;}
     .vfPerf .flat{color:#888;font-weight:800;}
@@ -3659,7 +3657,7 @@ const VisitForm = (function(){
     if(token !== perfToken[pageId]) return;                              // a newer ID was entered meanwhile
     box.innerHTML = perfCardHtml(slot, id, data);
     box.querySelectorAll('.vfPerfMore').forEach(btn => btn.addEventListener('click', () => {
-      btn.closest('.vfPerf').querySelectorAll(`.vfPCard.hid[data-g="${btn.dataset.g}"]`).forEach(tr => tr.classList.remove('hid'));
+      btn.closest('.vfPerf').querySelectorAll(`tr.hid[data-g="${btn.dataset.g}"]`).forEach(tr => tr.classList.remove('hid'));
       btn.remove();
     }));
   }
@@ -3706,17 +3704,13 @@ const VisitForm = (function(){
       : '<div class="vfPC"><span>–</span><span></span></div>';
     const LIMIT = 8;
 
-    let html = `<p class="vfPerfTitle">Performance</p>` +
-      `<p class="vfPerfSub">${leftName} (left) · Litres (right)${upto ? ` &nbsp;|&nbsp; ▲ / ▼ = ahead of / behind the ${p2.mon}–${p1.mon} daily average` : ''}</p>`;
+    let html = `<p class="vfPerfTitle">Performance</p>`;
     if(!prods.length){
       return html + `<div class="vfPerfNote">Nothing in ${p2.mon}, ${p1.mon} or ${cur.mon}${thruTxt ? ` (data till ${thruTxt})` : ''}.</div>`;
     }
-    const card = (name, before, now, arrowHtml, cls, g) =>
-      `<div class="vfPCard${cls ? ' ' + cls : ''}"${g ? ` data-g="${g}"` : ''}><div class="vfPCTop"><span class="vfPCName">${name}</span>${arrowHtml ? `<span class="ar">${arrowHtml}</span>` : ''}</div>` +
-      `<div class="vfPRow"><div class="vfPT">${cell(before)}</div><div class="vfPT cur">${cell(now)}</div></div></div>`;
-    html += `<div class="vfPRow vfPHead"><div>${p2.mon} &amp; ${p1.mon}</div><div>${cur.mon}${upto ? ` till ${upto}` : ''}</div></div>` +
-      prods.map((p, i) => card(vfEsc(p), comb[p], mCur[p], arrow(mCur[p], comb[p]), i >= LIMIT ? 'hid' : '', 'a')).join('') +
-      card('Total', sum2(comb), sum2(mCur), arrow(sum2(mCur), sum2(comb)), 'tot', '');
+    html += `<table class="vfPerfT"><thead><tr><th></th><th class="p">${p2.mon} &amp; ${p1.mon}</th><th class="c">${cur.mon}${upto ? ` till ${upto}` : ''}</th><th></th></tr></thead><tbody>` +
+      prods.map((p, i) => `<tr class="${i >= LIMIT ? 'hid' : ''}" data-g="a"><td>${vfEsc(p)}</td><td class="p">${cell(comb[p])}</td><td class="c">${cell(mCur[p])}</td><td class="ar">${arrow(mCur[p], comb[p])}</td></tr>`).join('') +
+      `<tr class="tot"><td>Total</td><td class="p">${cell(sum2(comb))}</td><td class="c">${cell(sum2(mCur))}</td><td class="ar">${arrow(sum2(mCur), sum2(comb))}</td></tr></tbody></table>`;
     if(prods.length > LIMIT) html += `<button type="button" class="vfPerfMore" data-g="a">Show all ${prods.length} products</button>`;
     if(!upto) html += `<div class="vfPerfNote">No ${cur.mon} data yet (data till ${thruTxt}).</div>`;
     return html;
