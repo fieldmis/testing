@@ -11,7 +11,7 @@
 //   straight from the phone, instantly and offline.
 // - Cache names include this app's own address, so /reporting/ and /testing/ (same website) no
 //   longer delete each other's saved files.
-const VERSION = 'v26';
+const VERSION = 'v27';
 const SCOPE = self.registration.scope;                       // e.g. https://fieldmis.github.io/reporting/
 const CACHE_PREFIX = 'shell-fos:' + SCOPE + ':';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
@@ -106,5 +106,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(cacheFirst(req)); return;
   }
   if (/\/masterdata\.csv$/i.test(u.pathname)) { event.respondWith(freshFirst(req, 8000)); return; }
+  // Performance files (built from the admin repo's scan/sales data every 8-10 days): newest copy first, saved copy only when offline.
+  if (/\/perf\/(scans|sales)\/[A-Za-z0-9]+\.json$/i.test(u.pathname)) { event.respondWith(freshFirst(req, 6000)); return; }
   event.respondWith(staleWhileRevalidate(req));
 });
