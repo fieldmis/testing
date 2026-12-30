@@ -373,15 +373,22 @@
     .vfPerf{margin:4px 0 18px;padding:10px 12px;border:1px solid rgba(0,0,0,.12);border-radius:14px;background:rgba(0,0,0,.03);}
     .vfPerfTitle{font-weight:800;font-size:.9rem;margin:0 0 6px;}
     .vfPerfSub{font-size:.72rem;color:var(--muted);margin:0 0 6px;}
-    .vfPerfT{width:100%;border-collapse:collapse;font-size:.8rem;margin-bottom:10px;}
-    .vfPerfT th{font-weight:700;text-align:center;padding:4px 4px;border-bottom:1.5px solid rgba(0,0,0,.15);white-space:nowrap;}
-    .vfPerfT th:first-child,.vfPerfT td:first-child{text-align:left;}
-    .vfPerfT td{padding:5px 4px;border-bottom:1px solid rgba(0,0,0,.07);white-space:nowrap;vertical-align:middle;}
-    .vfPerfT td.ar{text-align:center;width:1%;}
-    .vfPC{display:flex;justify-content:space-between;gap:12px;min-width:76px;}
-    .vfPerfT td:first-child{white-space:normal;word-break:break-word;font-weight:600;}
-    .vfPerfT tr.tot td{font-weight:800;border-top:1.5px solid rgba(0,0,0,.15);border-bottom:0;}
-    .vfPerfT tr.hid{display:none;}
+    /* one card per product: the two periods sit in their own tiles, so the numbers can never run into each other */
+    .vfPRow{display:flex;}
+    .vfPRow>div{flex:1 1 0;min-width:0;}
+    .vfPRow>div+div{margin-left:10px;}
+    .vfPHead{padding:0 11px;}
+    .vfPHead>div{text-align:center;font-size:.74rem;font-weight:800;color:var(--muted);padding-bottom:6px;}
+    .vfPCard{background:var(--card,#fff);border:1px solid rgba(0,0,0,.1);border-radius:12px;padding:8px 10px 10px;margin-bottom:8px;}
+    .vfPCard.hid{display:none;}
+    .vfPCard.tot{background:rgba(0,0,0,.06);border-color:rgba(0,0,0,.22);}
+    .vfPCTop{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:800;font-size:.88rem;}
+    .vfPCName{min-width:0;word-break:break-word;}
+    .vfPCTop .ar{margin-left:8px;flex:none;}
+    .vfPT{background:rgba(0,0,0,.05);border-radius:9px;padding:7px 10px;font-size:.88rem;}
+    .vfPT.cur{background:rgba(251,206,7,.22);}
+    .vfPC{display:flex;justify-content:space-between;}
+    .vfPC span+span{margin-left:12px;}
     .vfPerf .up{color:#16a34a;font-weight:800;}
     .vfPerf .down{color:#dc2626;font-weight:800;}
     .vfPerf .flat{color:#888;font-weight:800;}
@@ -3652,7 +3659,7 @@ const VisitForm = (function(){
     if(token !== perfToken[pageId]) return;                              // a newer ID was entered meanwhile
     box.innerHTML = perfCardHtml(slot, id, data);
     box.querySelectorAll('.vfPerfMore').forEach(btn => btn.addEventListener('click', () => {
-      btn.closest('.vfPerf').querySelectorAll(`tr.hid[data-g="${btn.dataset.g}"]`).forEach(tr => tr.classList.remove('hid'));
+      btn.closest('.vfPerf').querySelectorAll(`.vfPCard.hid[data-g="${btn.dataset.g}"]`).forEach(tr => tr.classList.remove('hid'));
       btn.remove();
     }));
   }
@@ -3704,9 +3711,12 @@ const VisitForm = (function(){
     if(!prods.length){
       return html + `<div class="vfPerfNote">Nothing in ${p2.mon}, ${p1.mon} or ${cur.mon}${thruTxt ? ` (data till ${thruTxt})` : ''}.</div>`;
     }
-    html += `<table class="vfPerfT"><thead><tr><th>Product</th><th>${p2.mon} &amp; ${p1.mon}</th><th>${cur.mon}${upto ? ` till ${upto}` : ''}</th><th></th></tr></thead><tbody>` +
-      prods.map((p, i) => `<tr class="${i >= LIMIT ? 'hid' : ''}" data-g="a"><td>${vfEsc(p)}</td><td>${cell(comb[p])}</td><td>${cell(mCur[p])}</td><td class="ar">${arrow(mCur[p], comb[p])}</td></tr>`).join('') +
-      `<tr class="tot"><td>Total</td><td>${cell(sum2(comb))}</td><td>${cell(sum2(mCur))}</td><td class="ar">${arrow(sum2(mCur), sum2(comb))}</td></tr></tbody></table>`;
+    const card = (name, before, now, arrowHtml, cls, g) =>
+      `<div class="vfPCard${cls ? ' ' + cls : ''}"${g ? ` data-g="${g}"` : ''}><div class="vfPCTop"><span class="vfPCName">${name}</span>${arrowHtml ? `<span class="ar">${arrowHtml}</span>` : ''}</div>` +
+      `<div class="vfPRow"><div class="vfPT">${cell(before)}</div><div class="vfPT cur">${cell(now)}</div></div></div>`;
+    html += `<div class="vfPRow vfPHead"><div>${p2.mon} &amp; ${p1.mon}</div><div>${cur.mon}${upto ? ` till ${upto}` : ''}</div></div>` +
+      prods.map((p, i) => card(vfEsc(p), comb[p], mCur[p], arrow(mCur[p], comb[p]), i >= LIMIT ? 'hid' : '', 'a')).join('') +
+      card('Total', sum2(comb), sum2(mCur), arrow(sum2(mCur), sum2(comb)), 'tot', '');
     if(prods.length > LIMIT) html += `<button type="button" class="vfPerfMore" data-g="a">Show all ${prods.length} products</button>`;
     if(!upto) html += `<div class="vfPerfNote">No ${cur.mon} data yet (data till ${thruTxt}).</div>`;
     return html;
